@@ -10,12 +10,13 @@ import java.io.Serializable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Stream;
 
 public class World implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -74,21 +75,17 @@ public class World implements Serializable {
                 .filter(World::isActive)
                 .sorted(Comparator.comparingDouble(
                         object -> object.getPosition().getY()))
-                .forEach(object -> object.draw(gc));
-        for (ScytheShot shot : playerShots) {
-            shot.draw(gc);
-        }
+                .forEachOrdered(object -> object.draw(gc));
+        playerShots.forEach(shot -> shot.draw(gc));
     }
 
     public void simulate(double deltaTime) {
         if (player.getLives() == 0 || boss.getHealth() == 0) {
             return;
         }
-        for (WorldEntity object : objects) {
-            if (isActive(object)) {
-                object.simulate(deltaTime);
-            }
-        }
+        objects.stream()
+                .filter(World::isActive)
+                .forEachOrdered(object -> object.simulate(deltaTime));
 
         patternTime += deltaTime;
         if (patternTime >= 0.35) {
@@ -100,12 +97,9 @@ public class World implements Serializable {
         if (boss.getHealth() == 0) {
             return;
         }
-        for (WorldEntity object : objects) {
-            if (object instanceof Bullet bullet
-                    && bullet.isActive() && bullet.isOutside(width, height)) {
-                bullet.deactivate();
-            }
-        }
+        activeBullets()
+                .filter(bullet -> bullet.isOutside(width, height))
+                .forEachOrdered(Bullet::deactivate);
         resolveCollisions();
     }
 
@@ -129,13 +123,14 @@ public class World implements Serializable {
     }
 
     public void reload() {
-        for (WorldEntity object : objects) {
-            if (object instanceof BulletAnimated bullet && bullet.isActive()) {
-                bullet.setPosition(boss.getPosition());
-                bullet.setVelocity(85, boss.getAngle());
-                return;
-            }
-        }
+        activeBullets()
+                .filter(BulletAnimated.class::isInstance)
+                .map(BulletAnimated.class::cast)
+                .findFirst()
+                .ifPresent(bullet -> {
+                    bullet.setPosition(boss.getPosition());
+                    bullet.setVelocity(85, boss.getAngle());
+                });
     }
 
     private void resolveCollisions() {
@@ -161,11 +156,9 @@ public class World implements Serializable {
             ScytheShot shot = shots.next();
             shot.simulate(deltaTime);
             Rectangle2D shotPath = shot.getBoundingBox();
-            for (WorldEntity object : objects) {
-                if (object instanceof Bullet bullet && bullet.isActive() && bullet.intersect(shotPath)) {
-                    bullet.deactivate();
-                }
-            }
+            activeBullets()
+                    .filter(bullet -> bullet.intersect(shotPath))
+                    .forEachOrdered(Bullet::deactivate);
 
             if (shotPath.intersects(bossBounds)) {
                 shots.remove();
@@ -228,6 +221,13 @@ public class World implements Serializable {
                 return;
             }
         }
+    }
+
+    private Stream<Bullet> activeBullets() {
+        return objects.stream()
+                .filter(Bullet.class::isInstance)
+                .map(Bullet.class::cast)
+                .filter(Bullet::isActive);
     }
 
     private static boolean isActive(WorldEntity object) {
